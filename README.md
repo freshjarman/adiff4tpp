@@ -1,5 +1,12 @@
 # ADiff4TPP: Asynchronous Diffusion Models for Temporal Point Processes
 
+## Ricky Comments
+- I will research on **long horizon prediction** for TPPs. This repo is a good starting point. 
+
+- **Noise prior** and **Noise schedule** are important aspects to consider in diffusion (including FM) framework for (MS)TPP. Further experiments can be done on this repo.
+
+## ADiff4TPP Overview
+
 ![image](./assets/figure2.png)
 
 ## Official Implementation
