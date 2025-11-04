@@ -169,3 +169,21 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+
+.vscode/
+
+# data
+data/
+pt_dataset/
+saved_models/
+logs/
+
+train_vae/amazon/
+train_vae/retweet/
+train_vae/stackoverflow/
+train_vae/taobao/
+train_vae/taxi/
+train_vae/ckpt/
+
+*.csv

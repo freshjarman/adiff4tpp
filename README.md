@@ -3,7 +3,9 @@
 ## Ricky Comments
 - I will research on **long horizon prediction** for TPPs. This repo is a good starting point. 
 
-- **Noise prior** and **Noise schedule** are important aspects to consider in diffusion (including FM) framework for (MS)TPP. Further experiments can be done on this repo.
+- **Noise prior** and **Noise schedule** are important aspects (w.r.t **conditional path design**) to consider in diffusion (including FM) framework for (MS)TPP, which facilitate distribution learning. Further experiments can be done on this repo.
+
+- [deepwiki](https://deepwiki.com/BorealisAI/adiff4tpp) Documents.
 
 ## ADiff4TPP Overview
 
@@ -45,7 +47,10 @@ python main.py --dataname=[dataname] --gpu=0 --d_latent=32 --max_beta=0.01 --num
 #### Diffusion Model
 
 ```
-python train.py --gpu=0,1,2,3 --dataname=[dataname] --d_latent=32 --max_beta=0.01 --dir=[model_dir] --port=12345 --batchsize=4 --mask
+python train.py --gpu=0 --dataname=[dataname] --d_latent=32 --max_beta=0.01 --dir=[model_dir] --batchsize=4 --mask
+
+# multi-GPU training
+--gpu=0,1,2,3 --port=12345
 ```
 
 ### Testing

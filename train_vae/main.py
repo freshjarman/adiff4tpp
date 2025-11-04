@@ -28,10 +28,9 @@ import json
 import time
 
 from model import Model_VAE, Encoder_model, Decoder_model
-from utils_train import TabularDataset,data_dict
+from utils_train import TabularDataset, data_dict
 
 warnings.filterwarnings('ignore')
-
 
 LR = 1e-3
 WD = 0
@@ -55,10 +54,10 @@ def compute_loss(X_num, X_cat, Recon_X_num, Recon_X_cat, mu_z, logvar_z, log=Fal
     for idx, x_cat in enumerate(Recon_X_cat):
         if x_cat.shape[-1] > 0:
             ce_loss += ce_loss_fn(x_cat, X_cat[:, idx])
-            x_hat = x_cat.argmax(dim = -1)
-            acc += (x_hat == X_cat[:,idx]).float().sum()
+            x_hat = x_cat.argmax(dim=-1)
+            acc += (x_hat == X_cat[:, idx]).float().sum()
             total_num += x_hat.shape[0]
-    
+
     ce_loss /= (idx + 1)
     acc /= total_num
 
@@ -75,7 +74,7 @@ def main(args):
     min_beta = args.min_beta
     lambd = args.lambd
 
-    device =  args.device
+    device = args.device
 
     num_epochs = args.num_epochs
     d_latent = args.d_latent
@@ -83,7 +82,7 @@ def main(args):
     log = args.log
 
     curr_dir = os.path.dirname(os.path.abspath(__file__))
-    ckpt_dir = f'{curr_dir}/ckpt/{dataname}/' +str(d_latent)+architecture+str(max_beta)
+    ckpt_dir = f'{curr_dir}/ckpt/{dataname}/' + str(d_latent) + architecture + str(max_beta)
     if not os.path.exists(ckpt_dir):
         os.makedirs(ckpt_dir)
 
@@ -91,8 +90,8 @@ def main(args):
     encoder_save_path = f'{ckpt_dir}/encoder.pt'
     decoder_save_path = f'{ckpt_dir}/decoder.pt'
 
-    train_data = TabularDataset(dataname+'_train.csv', log=log)
-    test_data = TabularDataset(dataname+'_test.csv', log=log)
+    train_data = TabularDataset(dataname + '_train.csv', log=log)
+    test_data = TabularDataset(dataname + '_test.csv', log=log)
 
     X_train_num, X_train_cat = train_data.X_num, train_data.X_cat
     X_test_num, X_test_cat = test_data.X_num, test_data.X_cat
@@ -106,22 +105,41 @@ def main(args):
     batch_size = 4096
     train_loader = DataLoader(
         train_data,
-        batch_size = batch_size,
-        shuffle = True,
-        num_workers = 4,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=4,
     )
 
-    model = Model_VAE(NUM_LAYERS, d_numerical, categories, d_latent, n_head = N_HEAD, factor = FACTOR, bias = True, transformer=(architecture != "mlp"))
+    model = Model_VAE(NUM_LAYERS,
+                      d_numerical,
+                      categories,
+                      d_latent,
+                      n_head=N_HEAD,
+                      factor=FACTOR,
+                      bias=True,
+                      transformer=(architecture != "mlp"))
     model = model.to(device)
 
-    pre_encoder = Encoder_model(NUM_LAYERS, d_numerical, categories, d_latent, n_head = N_HEAD, factor = FACTOR, transformer=(architecture != "mlp")).to(device)
-    pre_decoder = Decoder_model(NUM_LAYERS, d_numerical, categories, d_latent, n_head = N_HEAD, factor = FACTOR, transformer=(architecture != "mlp")).to(device)
+    pre_encoder = Encoder_model(NUM_LAYERS,
+                                d_numerical,
+                                categories,
+                                d_latent,
+                                n_head=N_HEAD,
+                                factor=FACTOR,
+                                transformer=(architecture != "mlp")).to(device)
+    pre_decoder = Decoder_model(NUM_LAYERS,
+                                d_numerical,
+                                categories,
+                                d_latent,
+                                n_head=N_HEAD,
+                                factor=FACTOR,
+                                transformer=(architecture != "mlp")).to(device)
 
     pre_encoder.eval()
     pre_decoder.eval()
 
     optimizer = torch.optim.Adam(model.parameters(), lr=LR, weight_decay=WD)
-    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.95, patience=10, verbose=True)
+    scheduler = ReduceLROnPlateau(optimizer, mode='min', factor=0.95, patience=10)
 
     best_train_loss = float('inf')
 
@@ -149,7 +167,8 @@ def main(args):
 
             Recon_X_num, Recon_X_cat, mu_z, std_z = model(batch_num, batch_cat)
 
-            loss_mse, loss_ce, loss_kld, train_acc = compute_loss(batch_num, batch_cat, Recon_X_num, Recon_X_cat, mu_z, std_z)
+            loss_mse, loss_ce, loss_kld, train_acc = compute_loss(batch_num, batch_cat, Recon_X_num, Recon_X_cat, mu_z,
+                                                                  std_z)
 
             loss = loss_mse + loss_ce + beta * loss_kld
             loss.backward()
@@ -159,13 +178,11 @@ def main(args):
             curr_count += batch_length
             curr_loss_multi += loss_ce.item() * batch_length
             curr_loss_gauss += loss_mse.item() * batch_length
-            curr_loss_kl    += loss_kld.item() * batch_length
+            curr_loss_kl += loss_kld.item() * batch_length
 
         num_loss = curr_loss_gauss / curr_count
         cat_loss = curr_loss_multi / curr_count
         kl_loss = curr_loss_kl / curr_count
-        
-
         '''
             Evaluation
         '''
@@ -173,8 +190,9 @@ def main(args):
         with torch.no_grad():
             Recon_X_num, Recon_X_cat, mu_z, std_z = model(X_test_num, X_test_cat)
 
-            val_mse_loss, val_ce_loss, val_kl_loss, val_acc = compute_loss(X_test_num, X_test_cat, Recon_X_num, Recon_X_cat, mu_z, std_z, log)
-            val_loss = val_mse_loss.item() * 0 + val_ce_loss.item()    
+            val_mse_loss, val_ce_loss, val_kl_loss, val_acc = compute_loss(X_test_num, X_test_cat, Recon_X_num,
+                                                                           Recon_X_cat, mu_z, std_z, log)
+            val_loss = val_mse_loss.item() * 0 + val_ce_loss.item()
 
             scheduler.step(val_loss)
             new_lr = optimizer.param_groups[0]['lr']
@@ -182,7 +200,7 @@ def main(args):
             if new_lr != current_lr:
                 current_lr = new_lr
                 print(f"Learning rate updated: {current_lr}")
-                
+
             train_loss = val_loss
             if train_loss < best_train_loss:
                 best_train_loss = train_loss
@@ -194,11 +212,14 @@ def main(args):
                     if beta > min_beta:
                         beta = beta * lambd
 
-        print('epoch: {}, beta = {:.6f}, Train MSE: {:.6f}, Train CE:{:.6f}, Train KL:{:.6f}, Val MSE:{:.6f}, Val CE:{:.6f}, Train ACC:{:6f}, Val ACC:{:6f}'.format(epoch, beta, num_loss, cat_loss, kl_loss, val_mse_loss.item(), val_ce_loss.item(), train_acc.item(), val_acc.item() ))
+        print(
+            'epoch: {}, beta = {:.6f}, Train MSE: {:.6f}, Train CE:{:.6f}, Train KL:{:.6f}, Val MSE:{:.6f}, Val CE:{:.6f}, Train ACC:{:6f}, Val ACC:{:6f}'
+            .format(epoch, beta, num_loss, cat_loss, kl_loss, val_mse_loss.item(), val_ce_loss.item(), train_acc.item(),
+                    val_acc.item()))
 
     end_time = time.time()
-    print('Training time: {:.4f} mins'.format((end_time - start_time)/60))
-    
+    print('Training time: {:.4f} mins'.format((end_time - start_time) / 60))
+
     # Saving latent embeddings
     with torch.no_grad():
         pre_encoder.load_weights(model)
@@ -217,6 +238,7 @@ def main(args):
         np.save(f'{ckpt_dir}/train_z.npy', train_z)
 
         print('Successfully save pretrained embeddings in disk!')
+
 
 if __name__ == '__main__':
 
@@ -247,5 +269,5 @@ if __name__ == '__main__':
         args.device = 'cuda:{}'.format(args.gpu)
     else:
         args.device = 'cpu'
-    
+
     main(args)

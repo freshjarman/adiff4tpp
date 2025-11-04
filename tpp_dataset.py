@@ -79,6 +79,7 @@ data_config_dict = {
     }
 }
 
+
 def generate_csv_datasets():
     for dataname in data_config_dict.keys():
         config_dict = data_config_dict[dataname]
@@ -88,11 +89,12 @@ def generate_csv_datasets():
 
         # Convert JSON data to DataFrame
         df = json_to_dataframe(train_data)
-        df.to_csv("train_vae/"+dataname+'_train.csv', index=False)
+        df.to_csv("train_vae/" + dataname + '_train.csv', index=False)
         df = json_to_dataframe(valid_data)
-        df.to_csv("train_vae/"+dataname+'_valid.csv', index=False)
+        df.to_csv("train_vae/" + dataname + '_valid.csv', index=False)
         df = json_to_dataframe(test_data)
-        df.to_csv("train_vae/"+dataname+'_test.csv', index=False)
+        df.to_csv("train_vae/" + dataname + '_test.csv', index=False)
+
 
 # Function to convert JSON data to pandas DataFrame
 def json_to_dataframe(json_data):
@@ -103,11 +105,12 @@ def json_to_dataframe(json_data):
             time_since_last_event = sequence['time_since_last_event']
             type_event = sequence['type_event']
             # Zip time_since_last_event and type_event into pairs and append them to the data list
-            data.append((time_since_last_event,type_event))
-    
+            data.append((time_since_last_event, type_event))
+
     # Create a DataFrame with columns 'time_since_last_event' and 'type_event'
     df = pd.DataFrame(data, columns=['time_since_last_event', 'type_event'])
     return df
+
 
 def generate_pt_datasets():
     for dataname in data_config_dict.keys():
@@ -115,30 +118,40 @@ def generate_pt_datasets():
         train_data = load_pickle(config_dict["train_dir"])["train"]
         valid_data = load_pickle(config_dict["valid_dir"])["dev"]
         test_data = load_pickle(config_dict["test_dir"])["test"]
-        save_dir = "pt_dataset/"+dataname
-        save_dataset_as_pt(train_data,config_dict["data_spec"],save_dir+"/train/")
-        save_dataset_as_pt(valid_data,config_dict["data_spec"],save_dir+"/valid/")
-        save_dataset_as_pt(test_data,config_dict["data_spec"],save_dir+"/test/")
+        save_dir = "pt_dataset/" + dataname
+        save_dataset_as_pt(train_data, config_dict["data_spec"], save_dir + "/train/")
+        save_dataset_as_pt(valid_data, config_dict["data_spec"], save_dir + "/valid/")
+        save_dataset_as_pt(test_data, config_dict["data_spec"], save_dir + "/test/")
 
-def save_dataset_as_pt(dataset,data_spec,save_dir):
+
+def save_dataset_as_pt(dataset, data_spec, save_dir):
     max_len = data_spec["max_len"]
     num_events = len(dataset)
-    X_num = torch.ones((num_events,max_len,1), dtype=torch.float) * data_spec["pad_token_id"]
-    X_cat = torch.ones((num_events,max_len,1), dtype=torch.long) * data_spec["pad_token_id"]
+    X_num = torch.ones((num_events, max_len, 1), dtype=torch.float) * data_spec["pad_token_id"]
+    X_cat = torch.ones((num_events, max_len, 1), dtype=torch.long) * data_spec["pad_token_id"]
     X_len = torch.ones((num_events), dtype=torch.long)
     os.makedirs(save_dir, exist_ok=True)
     for event in range(num_events):
         len_event = len(dataset[event])
         if data_spec["padding_side"] == "right":
-            X_num[event,:len_event,0] = torch.tensor([dataset[event][idx_event]['time_since_last_event'] for idx_event in range(len_event)], dtype=torch.float)
-            X_cat[event,:len_event,0] = torch.tensor([dataset[event][idx_event]['type_event'] for idx_event in range(len_event)], dtype=torch.long)
-        else: # data_spec["padding_side"] == "left"
-            X_num[event,-len_event:,0] = torch.tensor([dataset[event][idx_event]['time_since_last_event'] for idx_event in range(len_event)], dtype=torch.float)
-            X_cat[event,-len_event:,0] = torch.tensor([dataset[event][idx_event]['type_event'] for idx_event in range(len_event)], dtype=torch.long)
+            X_num[event, :len_event, 0] = torch.tensor(
+                [dataset[event][idx_event]['time_since_last_event'] for idx_event in range(len_event)],
+                dtype=torch.float)
+            X_cat[event, :len_event,
+                  0] = torch.tensor([dataset[event][idx_event]['type_event'] for idx_event in range(len_event)],
+                                    dtype=torch.long)
+        else:  # data_spec["padding_side"] == "left"
+            X_num[event, -len_event:, 0] = torch.tensor(
+                [dataset[event][idx_event]['time_since_last_event'] for idx_event in range(len_event)],
+                dtype=torch.float)
+            X_cat[event, -len_event:,
+                  0] = torch.tensor([dataset[event][idx_event]['type_event'] for idx_event in range(len_event)],
+                                    dtype=torch.long)
         X_len[event] = len_event
-    torch.save(X_num, save_dir+"num.pt")
-    torch.save(X_cat, save_dir+"cat.pt")
-    torch.save(X_len, save_dir+"len.pt")
+    torch.save(X_num, save_dir + "num.pt")
+    torch.save(X_cat, save_dir + "cat.pt")
+    torch.save(X_len, save_dir + "len.pt")
+
 
 def compute_max_len(config_dict):
     train_data = load_pickle(config_dict["train_dir"])["train"]
@@ -146,13 +159,15 @@ def compute_max_len(config_dict):
     test_data = load_pickle(config_dict["test_dir"])["test"]
     return max([max(len(dataset) for dataset in data) for data in [train_data, valid_data, test_data]])
 
+
 class TPPDataset(Dataset):
+
     def __init__(self, pt_folder):
         super().__init__()
-        self.X_num = torch.load(pt_folder+"/num.pt", weights_only=True)
-        self.X_cat = torch.load(pt_folder+"/cat.pt", weights_only=True)
-        self.X_len = torch.load(pt_folder+"/len.pt", weights_only=True)
-        
+        self.X_num = torch.load(pt_folder + "/num.pt", weights_only=True)
+        self.X_cat = torch.load(pt_folder + "/cat.pt", weights_only=True)
+        self.X_len = torch.load(pt_folder + "/len.pt", weights_only=True)
+
     def __getitem__(self, index):
         this_num = self.X_num[index]
         this_cat = self.X_cat[index]
@@ -164,6 +179,7 @@ class TPPDataset(Dataset):
 
     def __len__(self):
         return self.X_num.shape[0]
+
 
 if __name__ == "__main__":
     generate_pt_datasets()

@@ -21,7 +21,7 @@ from torch.utils.data import DataLoader
 import os
 import argparse
 from tqdm import tqdm
-import json 
+import json
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
 import wandb
@@ -42,6 +42,7 @@ from train_vae.model import Model_VAE
 
 torch.manual_seed(0)
 
+
 def ddp_setup(local_rank, num_nodes, num_gpus_per_node, node_rank, master_addr, port):
     """
     Args:
@@ -54,11 +55,13 @@ def ddp_setup(local_rank, num_nodes, num_gpus_per_node, node_rank, master_addr, 
     os.environ["MASTER_ADDR"] = master_addr
     rank = local_rank + num_gpus_per_node * node_rank
     world_size = num_nodes * num_gpus_per_node
-    # Windows
-    # init_process_group(backend="gloo", rank=rank, world_size=world_size)
-    # Linux
-    init_process_group(backend="nccl", rank=rank, world_size=world_size)
+
+    if os.name == 'nt':  # Windows
+        init_process_group(backend="gloo", rank=rank, world_size=world_size)
+    else:  # Linux
+        init_process_group(backend="nccl", rank=rank, world_size=world_size)
     print(f"Initialized on port {port}")
+
 
 def get_args():
     parser = argparse.ArgumentParser(description='Configs')
@@ -69,29 +72,33 @@ def get_args():
     parser.add_argument('--dir', type=str, help='Saving directory name')
     parser.add_argument('--tmpdir', type=str, help='Temporary directory', default=None)
     parser.add_argument('--mask', action='store_true', help='mask proceeding events')
-    parser.add_argument('--iterations', type=int, default = 1000000, help='Number of iterations')
-    parser.add_argument('--batchsize', type=int, default = 4, help='Batch size')
-    parser.add_argument('--effective_batchsize', type=int, default = None, help='Effective batch size. If None, same as batchsize. If larger than batchsize, gradient accumulation is used')
-    parser.add_argument('--learning_rate', type=float, default = 3e-5, help='Learning rate')
-    parser.add_argument('--resume', type=str, default = None, help='Training state path')
-    parser.add_argument('--ckpt', type=str, default = None, help='Model ckpt path')
+    parser.add_argument('--iterations', type=int, default=1000000, help='Number of iterations')
+    parser.add_argument('--batchsize', type=int, default=4, help='Batch size')
+    parser.add_argument(
+        '--effective_batchsize',
+        type=int,
+        default=None,
+        help='Effective batch size. If None, same as batchsize. If larger than batchsize, gradient accumulation is used'
+    )
+    parser.add_argument('--learning_rate', type=float, default=3e-5, help='Learning rate')
+    parser.add_argument('--resume', type=str, default=None, help='Training state path')
+    parser.add_argument('--ckpt', type=str, default=None, help='Model ckpt path')
     parser.add_argument('--no_ema', action='store_true', help='use EMA or not')
-    parser.add_argument('--ema_after_steps', type=int, default = 1, help='Apply EMA after steps')
-    parser.add_argument('--ema_decay', type=float, default = 0.9999, help='EMA decay rate')
-    parser.add_argument('--save_iter', type=int, default = 50000, help='Save iteration')
-    parser.add_argument('--optimizer', type=str, default = 'adam', help='adam / adamw')
-    parser.add_argument('--warmup_steps', type=int, default = 0, help='Learning rate warmup')
-    parser.add_argument('--config_de', type=str, default = None, help='Decoder config path, must be .json file')
-    parser.add_argument('--loss_type', type=str, default = 'l2', help='loss type, [l2, huber]')
-    parser.add_argument('--schedule', type=str, default = 'async', help='Noise schedule, [async, sync, disjoint]')
-    parser.add_argument('--port', type=int, default = 12354, help='Port number')
+    parser.add_argument('--ema_after_steps', type=int, default=1, help='Apply EMA after steps')
+    parser.add_argument('--ema_decay', type=float, default=0.9999, help='EMA decay rate')
+    parser.add_argument('--save_iter', type=int, default=50000, help='Save iteration')
+    parser.add_argument('--optimizer', type=str, default='adam', help='adam / adamw')
+    parser.add_argument('--warmup_steps', type=int, default=0, help='Learning rate warmup')
+    parser.add_argument('--config_de', type=str, default=None, help='Decoder config path, must be .json file')
+    parser.add_argument('--loss_type', type=str, default='l2', help='loss type, [l2, huber]')
+    parser.add_argument('--schedule', type=str, default='async', help='Noise schedule, [async, sync, disjoint]')
+    parser.add_argument('--port', type=int, default=12354, help='Port number')
     parser.add_argument('--num_workers', type=int, default=1, help='number of workers')
 
-
     parser.add_argument('--compile', action='store_true', help='Compile the model')
-    parser.add_argument('--subset', type=int, default = None, help='Subset of the dataset')
+    parser.add_argument('--subset', type=int, default=None, help='Subset of the dataset')
 
-    parser.add_argument('--loss_scaling', type=float, default = 1, help='Loss scaling factor')
+    parser.add_argument('--loss_scaling', type=float, default=1, help='Loss scaling factor')
 
     arg = parser.parse_args()
 
@@ -99,10 +106,14 @@ def get_args():
     return arg
 
 
-def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader, iterations, device, start_iter, warmup_steps, dir, learning_rate, 
-                         ema_after_steps, use_ema, world_size, save_iter, model_vae, max_len):
+def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader, iterations, device, start_iter,
+                         warmup_steps, dir, learning_rate, ema_after_steps, use_ema, world_size, save_iter, model_vae,
+                         max_len):
     if rank == 0:
-        wandb.init(project="TPP", group=str(arg.d_latent)+arg.dataname+str(arg.max_beta), dir=dir, tags=["training"])
+        wandb.init(project="TPP",
+                   group=str(arg.d_latent) + arg.dataname + str(arg.max_beta),
+                   dir=dir,
+                   tags=["training"])
         wandb.log({"dataname": arg.dataname})
     # use tqdm if rank == 0
 
@@ -113,27 +124,30 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
         with open(os.path.join(dir, "log.txt"), "a") as f:
             f.write(log + "\n")
     i_effective = start_iter
-    cnt = 0 # Count the number of backward() calls
-    iterations_effective = (iterations - start_iter) * gradient_accumulation_steps # Total number of backward() calls
-    iterations_effective += 1000 # Since we sometimes skip the update, safely add some extra iterations
+    cnt = 0  # Count the number of backward() calls
+    iterations_effective = (iterations - start_iter) * gradient_accumulation_steps  # Total number of backward() calls
+    iterations_effective += 1000  # Since we sometimes skip the update, safely add some extra iterations
 
-    noise_fixed = None # For visualization
-    label_fixed_onehot = None # For visualization
+    noise_fixed = None  # For visualization
+    label_fixed_onehot = None  # For visualization
 
     tqdm_ = tqdm if rank == 0 else lambda x: x
 
     # Define loss function
     if arg.loss_type == 'l2-squared':
+
         def loss_func(x, y, A_prime):
-            return torch.mean(A_prime**2*(x - y)**2)
+            return torch.mean(A_prime**2 * (x - y)**2)
     elif arg.loss_type == 'l2':
+
         def loss_func(x, y, A_prime):
-            return torch.sqrt(torch.mean(A_prime**2*(x - y)**2))
+            return torch.sqrt(torch.mean(A_prime**2 * (x - y)**2))
     elif arg.loss_type == 'huber':
+
         def loss_func(x, y, A_prime):
             data_dim = x.shape[1] * x.shape[2] * x.shape[3]
             huber_c = 0.00054 * math.sqrt(data_dim)
-            loss = torch.sum(A_prime**2*(x - y)**2)
+            loss = torch.sum(A_prime**2 * (x - y)**2)
             loss = torch.sqrt(loss + huber_c**2) - huber_c
             return loss / data_dim
     else:
@@ -143,7 +157,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
     val_iter = iter(valid_loader)
     optimizer.zero_grad()
 
-    loss_scaler = DynamicLossScaler(init_scale=arg.loss_scaling, scale_window = 10000)
+    loss_scaler = DynamicLossScaler(init_scale=arg.loss_scaling, scale_window=10000)
 
     for cnt in tqdm_(range(iterations_effective)):
         if use_ema and i_effective > ema_after_steps:
@@ -152,28 +166,28 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
         if i_effective < warmup_steps:
             for param_group in optimizer.param_groups:
                 param_group['lr'] = learning_rate * np.minimum(i_effective / warmup_steps, 1)
-        
+
         # Load data
         batch_num, batch_cat, batch_len = next(train_iter)
 
         batch_num = batch_num.to(device)
         batch_cat = batch_cat.to(device)
 
-        A = obtain_noise_schedule(arg)(batch_len,max_len).to(device)
+        A = obtain_noise_schedule(arg)(batch_len, max_len).to(device)
         attn_mask = A.attn_mask
 
-        z_token = model_vae.VAE.Tokenizer(batch_num.view(-1,1), batch_cat.view(-1,1))
-        z = model_vae.VAE.get_embedding(z_token).view(batch_num.shape[0],batch_num.shape[1],3*arg.d_latent)
+        z_token = model_vae.VAE.Tokenizer(batch_num.view(-1, 1), batch_cat.view(-1, 1))
+        z = model_vae.VAE.get_embedding(z_token).view(batch_num.shape[0], batch_num.shape[1], 3 * arg.d_latent)
 
         noise_fixed = torch.randn_like(z)
 
         # Sample t, zt
-        t = sample_t(z.shape[0]).view(-1,1).to(device) # (batchsize,)
+        t = sample_t(z.shape[0]).view(-1, 1).to(device)  # (batchsize,)
         A_t = A(t)
         A_t_dot = A.derivative(t).unsqueeze(-1)
-        zt = A_t.unsqueeze(-1)*z+(1-A_t.unsqueeze(-1))*noise_fixed
+        zt = A_t.unsqueeze(-1) * z + (1 - A_t.unsqueeze(-1)) * noise_fixed
         target = z - noise_fixed
-        
+
         # Forward pass
         if arg.mask:
             pred = model(zt, A_t, attn_mask)
@@ -199,7 +213,6 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
         has_overflow = loss_scaler.has_overflow(model.parameters())
         loss_scaler.update_scale(has_overflow)
 
-
         if cnt % gradient_accumulation_steps == 0:
             if not has_overflow:
                 if loss_scale != 1:
@@ -214,10 +227,10 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
         else:
             if has_overflow:
                 optimizer.zero_grad()
-            continue # Skip logging, visualization, and saving
+            continue  # Skip logging, visualization, and saving
 
         ########### Logging, visualization, and saving ###########
-        
+
         if i_effective % 1000 == 1 and rank == 0:
             log = f"Iteration {i_effective}: lr {optimizer.param_groups[0]['lr']} "
             for key in loss_dict:
@@ -250,7 +263,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
             d['model_state_dict'] = model.module.state_dict()
             d['iter'] = i_effective
             # save
-            torch.save(d, os.path.join(dir, f"training_state_{i_effective}.pth"))  
+            torch.save(d, os.path.join(dir, f"training_state_{i_effective}.pth"))
         if i_effective % 5000 == 0 and rank == 0 and i_effective > 0:
             # Save the latest training state
             d = {}
@@ -258,9 +271,10 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
             d['model_state_dict'] = model.module.state_dict()
             d['iter'] = i_effective
             # save
-            torch.save(d, os.path.join(dir, f"training_state_latest.pth"))  
+            torch.save(d, os.path.join(dir, f"training_state_latest.pth"))
 
     return
+
 
 def get_loader(arg, world_size, rank):
     pt_file = "pt_dataset/" + arg.dataname + "/train"
@@ -272,15 +286,15 @@ def get_loader(arg, world_size, rank):
         print(f"len(train_dataset) = {len(train_dataset)}")
 
     data_loader = DataLoader(dataset=train_dataset,
-                            batch_size=arg.batchsize,
-                            shuffle=False,
-                            drop_last=True,
-                            num_workers=arg.num_workers,
-                            pin_memory=True,
-                            sampler = InfiniteSampler(train_dataset, num_replicas=world_size, rank=rank)
-                            )
-   
+                             batch_size=arg.batchsize,
+                             shuffle=False,
+                             drop_last=True,
+                             num_workers=arg.num_workers,
+                             pin_memory=True,
+                             sampler=InfiniteSampler(train_dataset, num_replicas=world_size, rank=rank))
+
     return data_loader
+
 
 def get_val_loader(arg, world_size, rank):
     pt_file = "pt_dataset/" + arg.dataname + "/valid"
@@ -292,15 +306,15 @@ def get_val_loader(arg, world_size, rank):
         print(f"len(val_dataset) = {len(val_dataset)}")
 
     data_loader = DataLoader(dataset=val_dataset,
-                            batch_size=arg.batchsize,
-                            shuffle=False,
-                            drop_last=True,
-                            num_workers=arg.num_workers,
-                            pin_memory=True,
-                            sampler = InfiniteSampler(val_dataset, num_replicas=world_size, rank=rank)
-                            )
-   
+                             batch_size=arg.batchsize,
+                             shuffle=False,
+                             drop_last=True,
+                             num_workers=arg.num_workers,
+                             pin_memory=True,
+                             sampler=InfiniteSampler(val_dataset, num_replicas=world_size, rank=rank))
+
     return data_loader
+
 
 def get_vae(arg):
     n_head = 1
@@ -312,14 +326,23 @@ def get_vae(arg):
 
     vae_ckpt = "train_vae/ckpt/" + arg.dataname + "/" + str(arg.d_latent) + "transformer" + str(arg.max_beta)
 
-    vae = Model_VAE(num_layers, d_numerical, categories, arg.d_latent, n_head = n_head, factor = factor, bias = True, transformer = True)
+    vae = Model_VAE(num_layers,
+                    d_numerical,
+                    categories,
+                    arg.d_latent,
+                    n_head=n_head,
+                    factor=factor,
+                    bias=True,
+                    transformer=True)
     vae.load_state_dict(torch.load(vae_ckpt + "/model.pt", weights_only=True))
     vae.eval()
 
     return vae
 
+
 def sample_t(num_samples):
     return torch.rand(num_samples)
+
 
 def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int, master_addr: str, arg):
     port = arg.port
@@ -327,9 +350,13 @@ def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int
     rank = local_rank + num_gpus_per_node * node_rank
     world_size = num_nodes * num_gpus_per_node
 
-    ddp_setup(local_rank, num_nodes, num_gpus_per_node, node_rank, master_addr, port)
+    if world_size > 1:
+        ddp_setup(local_rank, num_nodes, num_gpus_per_node, node_rank, master_addr, port)
 
-    device = torch.device(f"cuda:{local_rank}")    
+    if world_size > 1:
+        device = torch.device(f"cuda:{local_rank}")
+    else:
+        device = torch.device(f"cuda:{arg.gpu}" if torch.cuda.is_available() else "cpu")
 
     data_loader = get_loader(arg, world_size, rank)
 
@@ -337,15 +364,13 @@ def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int
 
     vae = get_vae(arg).to(device)
 
-    flow_model = DiT(
-        num_rows=data_config_dict[arg.dataname]["data_spec"]["max_len"],
-        latent_size=arg.d_latent*3,
-        hidden_size=1152,
-        depth=7,
-        num_heads=16,
-        mlp_ratio=4,
-        learn_sigma=False
-    )
+    flow_model = DiT(num_rows=data_config_dict[arg.dataname]["data_spec"]["max_len"],
+                     latent_size=arg.d_latent * 3,
+                     hidden_size=1152,
+                     depth=7,
+                     num_heads=16,
+                     mlp_ratio=4,
+                     learn_sigma=False)
 
     if rank == 0:
         # Print the number of parameters in the model
@@ -357,22 +382,21 @@ def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int
         config_dict = {}
         config_dict['num_params'] = pytorch_total_params
         with open(os.path.join(arg.dir, 'config_flow_model.json'), 'w') as f:
-            json.dump(config_dict, f, indent = 4)
-    
+            json.dump(config_dict, f, indent=4)
+
     # Load training state in arg.training_state
     if arg.resume is not None:
-        training_state = torch.load(arg.resume, map_location = 'cpu')
+        training_state = torch.load(arg.resume, map_location='cpu')
         start_iter = training_state['iter']
         flow_model.load_state_dict(training_state['model_state_dict'])
     else:
         start_iter = 0
     if arg.ckpt is not None:
-        flow_model.load_state_dict(torch.load(arg.ckpt, map_location = 'cpu'))
+        flow_model.load_state_dict(torch.load(arg.ckpt, map_location='cpu'))
 
     flow_model = flow_model.to(device)
 
-    
-    optimizer = torch.optim.Adam(flow_model.parameters(), lr=arg.learning_rate, betas = (0.9, 0.999), eps=1e-8)
+    optimizer = torch.optim.Adam(flow_model.parameters(), lr=arg.learning_rate, betas=(0.9, 0.999), eps=1e-8)
 
     if arg.use_ema:
         optimizer = EMA(optimizer, ema_decay=arg.ema_decay)
@@ -383,16 +407,32 @@ def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int
         del training_state
 
     # DDP
-    flow_model = DDP(flow_model, device_ids=[local_rank])
+    if world_size > 1:
+        flow_model = DDP(flow_model, device_ids=[local_rank])
     if arg.compile:
-        flow_model = torch.compile(flow_model)# mode="reduce-overhead" raises an error
-    
-    train_rectified_flow(rank = rank, arg = arg, model = flow_model, optimizer = optimizer,
-                        data_loader = data_loader, valid_loader = valid_loader, iterations = arg.iterations, device = device, start_iter = start_iter,
-                        warmup_steps = arg.warmup_steps, dir = arg.dir, learning_rate = arg.learning_rate,
-                        use_ema = arg.use_ema, ema_after_steps = arg.ema_after_steps, world_size=world_size,
-                        save_iter = arg.save_iter, model_vae = vae, max_len = data_config_dict[arg.dataname]["data_spec"]["max_len"])
-    destroy_process_group()
+        flow_model = torch.compile(flow_model)  # mode="reduce-overhead" raises an error
+
+    train_rectified_flow(rank=rank,
+                         arg=arg,
+                         model=flow_model,
+                         optimizer=optimizer,
+                         data_loader=data_loader,
+                         valid_loader=valid_loader,
+                         iterations=arg.iterations,
+                         device=device,
+                         start_iter=start_iter,
+                         warmup_steps=arg.warmup_steps,
+                         dir=arg.dir,
+                         learning_rate=arg.learning_rate,
+                         use_ema=arg.use_ema,
+                         ema_after_steps=arg.ema_after_steps,
+                         world_size=world_size,
+                         save_iter=arg.save_iter,
+                         model_vae=vae,
+                         max_len=data_config_dict[arg.dataname]["data_spec"]["max_len"])
+    if world_size > 1:
+        destroy_process_group()
+
 
 if __name__ == "__main__":
     arg = get_args()
@@ -400,7 +440,7 @@ if __name__ == "__main__":
     device_ids = arg.gpu.split(',')
     device_ids = [int(i) for i in device_ids]
 
-    print("torch.cuda.is_available():",torch.cuda.is_available())
+    print("torch.cuda.is_available():", torch.cuda.is_available())
 
     # Process environment variables
     num_nodes = int(os.environ['WORLD_SIZE']) if 'WORLD_SIZE' in os.environ else 1
@@ -423,7 +463,7 @@ if __name__ == "__main__":
     # world_size = len(device_ids)
     if node_rank == 0:
         with open(os.path.join(arg.dir, "config.json"), "w") as json_file:
-            json.dump(vars(arg), json_file, indent = 4)
+            json.dump(vars(arg), json_file, indent=4)
     # Gradient accumulation
     if arg.effective_batchsize is None:
         arg.effective_batchsize = arg.batchsize
@@ -437,12 +477,18 @@ if __name__ == "__main__":
         with open(os.path.join(arg.dir, "log.txt"), "a") as f:
             f.write(log + "\n")
 
-    # DDP
-    arg.batchsize = arg.batchsize // num_nodes // num_gpus_per_node
-    arg.effective_batchsize = arg.effective_batchsize // num_nodes // num_gpus_per_node
-    try:
-       mp.spawn(main, args=(num_nodes, num_gpus_per_node, node_rank, master_addr, arg), nprocs=num_gpus_per_node)
-    except KeyboardInterrupt:
-        print("KeyboardInterrupt")
-        destroy_process_group()
-        exit(0)
+    if num_gpus_per_node > 1:
+        # DDP for multi-GPU
+        arg.batchsize = arg.batchsize // num_nodes // num_gpus_per_node
+        arg.effective_batchsize = arg.effective_batchsize // num_nodes // num_gpus_per_node
+        try:
+            mp.spawn(main, args=(num_nodes, num_gpus_per_node, node_rank, master_addr, arg), nprocs=num_gpus_per_node)
+        except KeyboardInterrupt:
+            print("KeyboardInterrupt")
+            destroy_process_group()
+            exit(0)
+    else:
+        # Single GPU, run directly
+        print("Running in single-GPU mode.")
+        # For single GPU, local_rank is 0, node_rank is 0
+        main(0, num_nodes, num_gpus_per_node, node_rank, master_addr, arg)
