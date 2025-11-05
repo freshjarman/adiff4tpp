@@ -109,7 +109,10 @@ def get_args():
 def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader, iterations, device, start_iter,
                          warmup_steps, dir, learning_rate, ema_after_steps, use_ema, world_size, save_iter, model_vae,
                          max_len):
-    if rank == 0:
+    # In single-GPU mode, rank is always 0.
+    is_main_process = rank == 0
+
+    if is_main_process:
         wandb.init(project="TPP",
                    group=str(arg.d_latent) + arg.dataname + str(arg.max_beta),
                    dir=dir,
@@ -118,7 +121,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
     # use tqdm if rank == 0
 
     gradient_accumulation_steps = arg.effective_batchsize // arg.batchsize
-    if rank == 0:
+    if is_main_process:
         log = f"gradient_accumulation_steps: {gradient_accumulation_steps}"
         print(log)
         with open(os.path.join(dir, "log.txt"), "a") as f:
@@ -131,7 +134,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
     noise_fixed = None  # For visualization
     label_fixed_onehot = None  # For visualization
 
-    tqdm_ = tqdm if rank == 0 else lambda x: x
+    tqdm_ = tqdm if is_main_process else lambda x: x
 
     # Define loss function
     if arg.loss_type == 'l2-squared':
@@ -174,7 +177,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
         batch_cat = batch_cat.to(device)
 
         A = obtain_noise_schedule(arg)(batch_len, max_len).to(device)
-        attn_mask = A.attn_mask
+        attn_mask = A.attn_mask.to(device)
 
         z_token = model_vae.VAE.Tokenizer(batch_num.view(-1, 1), batch_cat.view(-1, 1))
         z = model_vae.VAE.get_embedding(z_token).view(batch_num.shape[0], batch_num.shape[1], 3 * arg.d_latent)
@@ -231,7 +234,7 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
 
         ########### Logging, visualization, and saving ###########
 
-        if i_effective % 1000 == 1 and rank == 0:
+        if i_effective % 1000 == 1 and is_main_process:
             log = f"Iteration {i_effective}: lr {optimizer.param_groups[0]['lr']} "
             for key in loss_dict:
                 log += f"{key} {loss_dict[key]:.8f} "
@@ -249,26 +252,29 @@ def train_rectified_flow(rank, arg, model, optimizer, data_loader, valid_loader,
             with open(os.path.join(dir, 'log.txt'), 'a') as f:
                 f.write(log)
 
-        if i_effective % save_iter == 0 and rank == 0:
+        if i_effective % save_iter == 0 and is_main_process:
+            # Handle both DDP and non-DDP model saving
+            state_dict_to_save = model.module.state_dict() if world_size > 1 else model.state_dict()
             if use_ema:
                 optimizer.swap_parameters_with_ema(store_params_in_ema=True)
-                torch.save(model.module.state_dict(), os.path.join(dir, f"flow_model_{i_effective}_ema.pth"))
+                torch.save(state_dict_to_save, os.path.join(dir, f"flow_model_{i_effective}_ema.pth"))
                 optimizer.swap_parameters_with_ema(store_params_in_ema=True)
             else:
-                torch.save(model.module.state_dict(), os.path.join(dir, f"flow_model_{i_effective}.pth"))
+                torch.save(state_dict_to_save, os.path.join(dir, f"flow_model_{i_effective}.pth"))
 
             # Save training state
             d = {}
             d['optimizer_state_dict'] = optimizer.state_dict()
-            d['model_state_dict'] = model.module.state_dict()
+            d['model_state_dict'] = state_dict_to_save
             d['iter'] = i_effective
             # save
             torch.save(d, os.path.join(dir, f"training_state_{i_effective}.pth"))
-        if i_effective % 5000 == 0 and rank == 0 and i_effective > 0:
+        if i_effective % 5000 == 0 and is_main_process and i_effective > 0:
             # Save the latest training state
+            state_dict_to_save = model.module.state_dict() if world_size > 1 else model.state_dict()
             d = {}
             d['optimizer_state_dict'] = optimizer.state_dict()
-            d['model_state_dict'] = model.module.state_dict()
+            d['model_state_dict'] = state_dict_to_save
             d['iter'] = i_effective
             # save
             torch.save(d, os.path.join(dir, f"training_state_latest.pth"))
@@ -285,13 +291,18 @@ def get_loader(arg, world_size, rank):
     if rank == 0:
         print(f"len(train_dataset) = {len(train_dataset)}")
 
-    data_loader = DataLoader(dataset=train_dataset,
-                             batch_size=arg.batchsize,
-                             shuffle=False,
-                             drop_last=True,
-                             num_workers=arg.num_workers,
-                             pin_memory=True,
-                             sampler=InfiniteSampler(train_dataset, num_replicas=world_size, rank=rank))
+    # Use InfiniteSampler for both modes, as it handles world_size=1 correctly.
+    # It's designed for iteration-based training which this script uses.
+    sampler = InfiniteSampler(train_dataset, num_replicas=world_size, rank=rank)
+
+    data_loader = DataLoader(
+        dataset=train_dataset,
+        batch_size=arg.batchsize,
+        shuffle=False,  # shuffle is handled by sampler
+        drop_last=True,
+        num_workers=arg.num_workers,
+        pin_memory=True,
+        sampler=sampler)
 
     return data_loader
 
@@ -305,13 +316,17 @@ def get_val_loader(arg, world_size, rank):
     if rank == 0:
         print(f"len(val_dataset) = {len(val_dataset)}")
 
-    data_loader = DataLoader(dataset=val_dataset,
-                             batch_size=arg.batchsize,
-                             shuffle=False,
-                             drop_last=True,
-                             num_workers=arg.num_workers,
-                             pin_memory=True,
-                             sampler=InfiniteSampler(val_dataset, num_replicas=world_size, rank=rank))
+    # Use InfiniteSampler for both modes.
+    sampler = InfiniteSampler(val_dataset, num_replicas=world_size, rank=rank)
+
+    data_loader = DataLoader(
+        dataset=val_dataset,
+        batch_size=arg.batchsize,
+        shuffle=False,  # shuffle is handled by sampler
+        drop_last=True,
+        num_workers=arg.num_workers,
+        pin_memory=True,
+        sampler=sampler)
 
     return data_loader
 
@@ -356,6 +371,7 @@ def main(local_rank: int, num_nodes: int, num_gpus_per_node: int, node_rank: int
     if world_size > 1:
         device = torch.device(f"cuda:{local_rank}")
     else:
+        # In single GPU mode, arg.gpu is a single device ID string like "0"
         device = torch.device(f"cuda:{arg.gpu}" if torch.cuda.is_available() else "cpu")
 
     data_loader = get_loader(arg, world_size, rank)
@@ -479,8 +495,8 @@ if __name__ == "__main__":
 
     if num_gpus_per_node > 1:
         # DDP for multi-GPU
-        arg.batchsize = arg.batchsize // num_nodes // num_gpus_per_node
-        arg.effective_batchsize = arg.effective_batchsize // num_nodes // num_gpus_per_node
+        arg.batchsize = arg.batchsize // (num_nodes * num_gpus_per_node)
+        arg.effective_batchsize = arg.effective_batchsize // (num_nodes * num_gpus_per_node)
         try:
             mp.spawn(main, args=(num_nodes, num_gpus_per_node, node_rank, master_addr, arg), nprocs=num_gpus_per_node)
         except KeyboardInterrupt:
@@ -490,5 +506,5 @@ if __name__ == "__main__":
     else:
         # Single GPU, run directly
         print("Running in single-GPU mode.")
-        # For single GPU, local_rank is 0, node_rank is 0
+        # For single GPU, local_rank and rank are 0.
         main(0, num_nodes, num_gpus_per_node, node_rank, master_addr, arg)

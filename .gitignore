@@ -178,6 +178,7 @@ data/
 pt_dataset/
 saved_models/
 logs/
+test_logs/
 
 train_vae/amazon/
 train_vae/retweet/

@@ -56,14 +56,20 @@ python train.py --gpu=0 --dataname=[dataname] --d_latent=32 --max_beta=0.01 --di
 ### Testing
 
 ```
-python test.py --gpu=0 --dataname=[dataname] --d_latent=32 --max_beta=0.01 --dir=[log_dir]  --port=12345 --batchsize=2000 --ckpt=[model_dir] --integration_method=rk4 --test_type=[next/otd]
+python test.py --gpu=0 --dataname=[dataname] --d_latent=32 --max_beta=0.01 --dir=[log_dir]  --port=12345 --batchsize=2000 --ckpt=[model_dir]/flow_model_xxxxxxx_ema.pth --integration_method=rk4 --test_type=[next/otd]
+
+# ckpt example
+--ckpt=saved_models/taxi/flow_model_1000000_ema.pth
+
+# windows debug
+python test.py --gpu=0 --dataname=taxi --d_latent=32 --max_beta=0.01 --dir=test_logs/taxi/  --batchsize=2000 --ckpt=saved_models/taxi/flow_model_1000000_ema.pth --integration_method=rk4 --test_type=next
 ```
 
 `[dataname]` can be one of `[taxi,taobao,amazon,retweet,stackoverflow]`.
 
-`[model_dir]` is the directory where you plan to store the model.
+`[model_dir]` is the directory where you plan to store the model, e.g., saved_models/taxi/
 
-`[log_dir]` is where you plan to store `log.txt` and `wandb` files.
+`[log_dir]` is where you plan to store `log.txt` and `wandb` files, e.g., test_logs/taxi/
 
 `test_type` is `next` if you want to perform next event prediction and `otd` if you plan to perform long horizon prediction.
 
