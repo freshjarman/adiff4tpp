@@ -28,10 +28,12 @@ def modulate(x, shift, scale):
 #               Embedding Layers for Timesteps                                  #
 #################################################################################
 
+
 class TimestepEmbedder(nn.Module):
     """
     Embeds scalar timesteps into vector representations.
     """
+
     def __init__(self, hidden_size, frequency_embedding_size=256):
         super().__init__()
         self.mlp = nn.Sequential(
@@ -53,10 +55,9 @@ class TimestepEmbedder(nn.Module):
         """
         # https://github.com/openai/glide-text2im/blob/main/glide_text2im/nn.py
         half = dim // 2
-        freqs = torch.exp(
-            -math.log(max_period) * torch.arange(start=0, end=half, dtype=torch.float32) / half
-        ).to(device=t.device)
-        args = t[..., None].float() * freqs[None,:]
+        freqs = torch.exp(-math.log(max_period) * torch.arange(start=0, end=half, dtype=torch.float32) /
+                          half).to(device=t.device)
+        args = t[..., None].float() * freqs[None, :]
         embedding = torch.cat([torch.cos(args), torch.sin(args)], dim=-1)
         if dim % 2:
             embedding = torch.cat([embedding, torch.zeros_like(embedding[:, :1])], dim=-1)
@@ -72,10 +73,12 @@ class TimestepEmbedder(nn.Module):
 #                                 Core DiT Model                                #
 #################################################################################
 
+
 class CausalAttention(Attention):
     """
     Causal Attention with mask applied.
     """
+
     def forward(self, x, mask=None):
         B, N, C = x.shape
         qkv = self.qkv(x).reshape(B, N, 3, self.num_heads, C // self.num_heads).permute(2, 0, 3, 1, 4)
@@ -84,16 +87,18 @@ class CausalAttention(Attention):
         attn = (q @ k.transpose(-2, -1)) * self.scale
         if mask is not None:
             attn = attn.masked_fill(mask == 0, float('-inf'))
-        
+
         attn = attn.softmax(dim=-1)
         x = (attn @ v).transpose(1, 2).reshape(B, N, C)
         x = self.proj(x)
         return x
 
+
 class DiTBlock(nn.Module):
     """
     A DiT block with adaptive layer norm zero (adaLN-Zero) conditioning and causal masking.
     """
+
     def __init__(self, hidden_size, num_heads, mlp_ratio=4.0, **block_kwargs):
         super().__init__()
         self.norm1 = nn.LayerNorm(hidden_size, elementwise_affine=False, eps=1e-6)
@@ -102,14 +107,14 @@ class DiTBlock(nn.Module):
         mlp_hidden_dim = int(hidden_size * mlp_ratio)
         approx_gelu = lambda: nn.GELU(approximate="tanh")
         self.mlp = Mlp(in_features=hidden_size, hidden_features=mlp_hidden_dim, act_layer=approx_gelu, drop=0)
-        self.adaLN_modulation = nn.Sequential(
-            nn.SiLU(),
-            nn.Linear(hidden_size, 6 * hidden_size, bias=True)
-        )
+        self.adaLN_modulation = nn.Sequential(nn.SiLU(), nn.Linear(hidden_size, 6 * hidden_size, bias=True))
 
     def forward(self, x, c, causal_mask=None):
+        # x：带噪声的潜在序列，形状为 (batch, seq_len, latent_dim)
+        # c：代表噪声水平的条件向量
         shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = self.adaLN_modulation(c).chunk(6, dim=-1)
-        y = modulate(self.norm1(x), shift_msa, scale_msa)
+        # adaLN-Zero 这使得归一化的方式依赖于噪声水平 t，在高噪声水平和低噪声水平时，模型可以自适应地调整其内部的数据分布
+        y = modulate(self.norm1(x), shift_msa, scale_msa)  # AdaLN
         x = x + gate_msa * self.attn(y, mask=causal_mask)
         x = x + gate_mlp * self.mlp(modulate(self.norm2(x), shift_mlp, scale_mlp))
         return x
@@ -119,13 +124,11 @@ class FinalLayer(nn.Module):
     """
     The final layer of DiT.
     """
+
     def __init__(self, hidden_size, latent_size, out_channels):
         super().__init__()
         self.linear = nn.Linear(hidden_size, latent_size, bias=True)
-        self.adaLN_modulation = nn.Sequential(
-            nn.SiLU(),
-            nn.Linear(hidden_size, 2 * hidden_size, bias=True)
-        )
+        self.adaLN_modulation = nn.Sequential(nn.SiLU(), nn.Linear(hidden_size, 2 * hidden_size, bias=True))
 
     def forward(self, x, c):
         shift, scale = self.adaLN_modulation(c).chunk(2, dim=-1)
@@ -138,6 +141,7 @@ class DiT(nn.Module):
     """
     Diffusion model with a Transformer backbone.
     """
+
     def __init__(
         self,
         num_rows=32,
@@ -157,16 +161,14 @@ class DiT(nn.Module):
         self.hidden_size = hidden_size
         self.num_heads = num_heads
 
-        assert hidden_size % num_heads == 0 
+        assert hidden_size % num_heads == 0
         self.repeat_num = hidden_size // latent_size
 
         self.t_embedder = TimestepEmbedder(hidden_size)
         # Will use fixed sin-cos embedding:
         self.pos_embed = nn.Parameter(torch.zeros(1, num_rows, hidden_size), requires_grad=False)
 
-        self.blocks = nn.ModuleList([
-            DiTBlock(hidden_size, num_heads, mlp_ratio=mlp_ratio) for _ in range(depth)
-        ])
+        self.blocks = nn.ModuleList([DiTBlock(hidden_size, num_heads, mlp_ratio=mlp_ratio) for _ in range(depth)])
         self.final_layer = FinalLayer(hidden_size, latent_size, self.out_channels)
         self.initialize_weights()
 
@@ -177,6 +179,7 @@ class DiT(nn.Module):
                 torch.nn.init.xavier_uniform_(module.weight)
                 if module.bias is not None:
                     nn.init.constant_(module.bias, 0)
+
         self.apply(_basic_init)
 
         # Initialize (and freeze) pos_embed by sin-cos embedding:
@@ -201,26 +204,27 @@ class DiT(nn.Module):
     def forward(self, x, A_t, attn_mask=None):
         """
         Forward pass of DiT.
-        x: (B, N, L) tensor of spatial inputs (images or latent representations of images)
+        x: (B, N, L) tensor of spatial inputs (images or latent representations of images), L is latent_dim
         A_t: (B, N) tensor of asynchronous diffusion timesteps
         mask_len: Tensor. Masks all events after the prediction length.
         """
-        x = x.repeat(1,1,self.repeat_num) + self.pos_embed  # (N, T, D), where T = H * W / patch_size ** 2
-        A_t = self.t_embedder(A_t)                          # (N, D)
-        c = A_t                                             # (N, D)
+        x = x.repeat(1, 1, self.repeat_num) + self.pos_embed  # (N, T, D), where T = H * W / patch_size ** 2
+        A_t = self.t_embedder(A_t)  # (N, D)
+        c = A_t  # (N, D)
 
         if attn_mask is None:
             # Create a causal mask
-            causal_mask = torch.ones(1,1,x.shape[1],x.shape[1], dtype=x.dtype, device=x.device)
-            causal_mask[:,:,:,self.num_rows:] = 0
+            causal_mask = torch.ones(1, 1, x.shape[1], x.shape[1], dtype=x.dtype, device=x.device)
+            causal_mask[:, :, :, self.num_rows:] = 0
         else:
             causal_mask = attn_mask
 
         for block in self.blocks:
-            x = block(x, c, causal_mask=causal_mask) # (N, T, D)
+            x = block(x, c, causal_mask=causal_mask)  # (N, T, D)
 
         x = self.final_layer(x, c)
         return x
+
 
 def get_1d_sincos_pos_embed_from_grid(embed_dim, pos):
     """
@@ -236,11 +240,12 @@ def get_1d_sincos_pos_embed_from_grid(embed_dim, pos):
     pos = pos.reshape(-1)  # (M,)
     out = np.einsum('m,d->md', pos, omega)  # (M, D/2), outer product
 
-    emb_sin = np.sin(out) # (M, D/2)
-    emb_cos = np.cos(out) # (M, D/2)
+    emb_sin = np.sin(out)  # (M, D/2)
+    emb_cos = np.cos(out)  # (M, D/2)
 
     emb = np.concatenate([emb_sin, emb_cos], axis=1)  # (M, D)
     return emb
+
 
 def get_2d_sincos_pos_embed_by_row(embed_dim, num_rows):
     """

@@ -188,3 +188,6 @@ train_vae/taxi/
 train_vae/ckpt/
 
 *.csv
+*.pdf
+FM_survey.md
+Overview.md

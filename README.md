@@ -5,7 +5,20 @@
 
 - **Noise prior** and **Noise schedule** are important aspects (w.r.t **conditional path design**) to consider in diffusion (including FM) framework for (MS)TPP, which facilitate distribution learning. Further experiments can be done on this repo.
 
-- [deepwiki](https://deepwiki.com/BorealisAI/adiff4tpp) Documents.
+- **Latent diffusion** (DiT in latent representation space) is used in this work to solve data heterogeneity, handling the high-dimensional (one-hot) discrete event marks. This is an interesting direction to explore for TPPs with multi-modalities (e.g., text, images, and structured data; continuous or discrete data; low-dimensional or high-dimensional).
+
+- More details can refer to [deepwiki](https://deepwiki.com/BorealisAI/adiff4tpp) **[Documents]**.
+
+## Work Plan
+- [x] Setup environment and run the code (enable single-GPU on Windows). (Nov 4, 2025)
+  - [x] Download datasets and preprocess them. (Nov 4, 2025)
+  - [x] Train VAE and diffusion model on one dataset (e.g., taxi). (Nov 4, 2025)
+  - [x] Test the trained model for next event prediction and long horizon prediction. (Nov 5, 2025)
+- [ ] Understand the code and add comments for further improvements. (Nov 6, 2025)
+- [ ] Experiments on multi-GPU on Linux.
+- 🌟 To enable wandb logging, we must add `export WANDB_API_KEY="在这里粘贴你刚刚复制的API密钥"` before `python xx` in `.slurm` file (My API Key: b00d223fb083dcc6061d708f49dd9fd3a006a7bd)
+
+---
 
 ## ADiff4TPP Overview
 
